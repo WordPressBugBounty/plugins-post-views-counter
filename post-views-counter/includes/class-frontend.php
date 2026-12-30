@@ -630,17 +630,20 @@ class Post_Views_Counter_Frontend {
 
 		// get countable post types
 		$post_types = (array) $pvc->options['general']['post_types_count'];
-		$post_id = (int) get_the_ID();
-		$mode = $pvc->options['general']['counter_mode'];
-		$should_count = ! empty( $post_types ) && is_singular( $post_types ) && (bool) apply_filters( 'pvc_run_check_post', true, $post_id );
 
-		if ( $dynamic_loading || ( $should_count && in_array( $mode, [ 'js', 'rest_api' ], true ) ) ) {
+		// the queried post, never the global post another loop may have moved
+		$post_id = $pvc->counter->get_countable_queried_post_id( $post_types );
+		$mode = $pvc->options['general']['counter_mode'];
+		$should_count = $post_id > 0 && (bool) apply_filters( 'pvc_run_check_post', true, $post_id );
+		$count_enabled = $should_count && in_array( $mode, [ 'js', 'rest_api' ], true );
+
+		if ( $dynamic_loading || $count_enabled ) {
 			wp_enqueue_script( 'post-views-counter-frontend', POST_VIEWS_COUNTER_URL . '/js/frontend.js', [], $pvc->defaults['version'], false );
 
 			// prepare args
 			$args = [
 				'mode'			=> $mode,
-				'countEnabled'	=> $should_count && in_array( $mode, [ 'js', 'rest_api' ], true ),
+				'countEnabled'	=> $count_enabled,
 				'postID'		=> $post_id,
 				'requestURL'	=> '',
 				'displayURL'	=> untrailingslashit( rest_url( 'post-views-counter/get-post-views' ) ),
@@ -654,6 +657,9 @@ class Post_Views_Counter_Frontend {
 			switch ( $mode ) {
 				// rest api
 				case 'rest_api':
+					// always the resolver's ID, as released Pro AMP posts to any requestURL it is given:
+					// an ineligible request gets the inert view-post/0, never another post's ID;
+					// countEnabled alone decides whether the frontend script counts
 					$args['requestURL'] = rest_url( 'post-views-counter/view-post/' . $args['postID'] );
 					$args['nonce'] = wp_create_nonce( 'wp_rest' );
 					break;

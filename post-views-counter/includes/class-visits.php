@@ -1881,7 +1881,7 @@ class Post_Views_Counter_Visits {
 			}
 
 			if ( $descriptor['type'] === 'visit_read_caches' && class_exists( 'Post_Views_Counter_Visits_Query' ) ) {
-				Post_Views_Counter_Visits_Query::invalidate_read_cache();
+				Post_Views_Counter_Visits_Query::invalidate_read_cache( $descriptor['allow_group_flush'] );
 
 				if ( method_exists( 'Post_Views_Counter_Visits_Query', 'was_last_invalidation_successful' ) && ! Post_Views_Counter_Visits_Query::was_last_invalidation_successful() ) {
 					$flushed = false;
@@ -1920,7 +1920,10 @@ class Post_Views_Counter_Visits {
 		}
 
 		if ( $descriptor['type'] === 'visit_read_caches' ) {
-			$this->measurement_fence_work[] = [ 'type' => 'visit_read_caches' ];
+			$this->measurement_fence_work[] = [
+				'type' => 'visit_read_caches',
+				'allow_group_flush' => ! array_key_exists( 'allow_group_flush', $descriptor ) || (bool) $descriptor['allow_group_flush']
+			];
 			return;
 		}
 

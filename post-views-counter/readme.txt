@@ -4,7 +4,7 @@ Tags: counter, postviews, statistics, analytics, pageviews
 Requires at least: 6.4
 Requires PHP: 7.4
 Tested up to: 7.2
-Stable tag: 1.8.3
+Stable tag: 1.9.0
 License: MIT
 License URI: http://opensource.org/licenses/MIT
 
@@ -47,7 +47,7 @@ Practical features that matter:
 - Query and **order content by views** (developer-friendly)
 - Custom REST API endpoints
 - **Count Interval** to set the fixed window for repeat counts from the same browser.
-- One-click data import from **WP-PostViews**, **Statify** and **Page Views Count**
+- Import Views from a **Custom Meta Key**, **WP-PostViews**, **Statify**, **Page Views Count**, **Koko Analytics**, **Visitor Traffic Real Time Statistics** and **WP Visitor Statistics (WP Stats Manager)**.
 - Show the counter automatically, or place it with the **Post Views block**, shortcode or PHP function.
 - **Most Viewed Posts** block and widget.
 - **Multisite** compatible
@@ -132,9 +132,23 @@ If you’ve purchased Post Views Counter Pro, your license includes one year of 
 
 == Changelog ==
 
+= 1.9.0 =
+* New: See what your site counts, why your own views may be excluded and how to check your setup.
+* New: Import Views from Koko Analytics, Visitor Traffic Real Time Statistics and WP Visitor Statistics (WP Stats Manager).
+* New: Track progress and resume or discard interrupted imports when the source and database support processing in steps.
+* Fix: Count the post the visitor opened even when a theme or plugin displays other posts before counting starts.
+* Fix: Stop imports when source data cannot be read completely or the selected import strategy is no longer available.
+* Fix: Keep Statify Views with invalid dates in lifetime post totals without adding them to the wrong calendar periods.
+* Fix: Refresh cached post Views after imports without clearing counts waiting to be saved.
+* Tweak: Explain why an import source is unavailable and show the result of the last import.
+* Tweak: Clarify which stored post Views the Status tab includes and when buffered counts appear.
+* Tweak: Show what will be deleted before you deactivate the plugin with Delete on Deactivation enabled.
+
 = 1.8.3 =
-* Fix: Restore the shared fixed Visit window for REST API and Fast AJAX browsing across content types. Past totals and Views are unchanged.
+* Fix: Restore the shared fixed Visit window for REST API and Fast AJAX browsing across content types. Past totals and Views are unchanged; future affected Visit totals may be lower.
+* Fix: Keep views of terms, users and other content when a post with the same ID is deleted.
 * Fix: Navigate monthly dashboard statistics on the counting clock, so month boundaries match the counted periods.
+* Tweak: Delete Views lets extensions delete the data they derive from views, and reports when they could not.
 
 = 1.8.2 =
 * New: Status tab with counting activity, configuration and data checks, button-triggered delivery checks, and a support report you can copy or download.
@@ -581,5 +595,5 @@ Initial release
 
 == Upgrade Notice ==
 
-= 1.8.3 =
-Fixes Visit over-counting when browsing across content types, protects other content's views when a post is deleted, and aligns monthly dashboard navigation with the counting clock.
+= 1.9.0 =
+Check your counting setup, import Views from three new sources and resume supported imports. This update also fixes counting when a page displays multiple posts.

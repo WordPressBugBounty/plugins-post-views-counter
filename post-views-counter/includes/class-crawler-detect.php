@@ -79,6 +79,15 @@ class Post_Views_Counter_Crawler_Detect {
 		if ( is_admin() && ! wp_doing_ajax() )
 			return;
 
+		$this->read_request();
+	}
+
+	/**
+	 * Take the user agent from the current request.
+	 *
+	 * @return void
+	 */
+	public function read_request() {
 		$this->ua_http_headers = $this->get_headers_list();
 		$this->set_http_headers();
 		$this->set_user_agent();

@@ -169,6 +169,10 @@ class Post_Views_Counter_Status_Facts {
 		$user_id = get_current_user_id();
 		$ip = $counter->get_user_ip();
 
+		// not read on admin pages, where a missing user agent would pass for a crawler
+		if ( isset( $pvc->crawler ) && $pvc->crawler->get_user_agent() === null )
+			$pvc->crawler->read_request();
+
 		if ( $counter->check_conditions( true, 0, $user_id, $ip, 'post', [] ) )
 			return $this->fact( [ 'passes' => true, 'excluded_by' => '' ] );
 

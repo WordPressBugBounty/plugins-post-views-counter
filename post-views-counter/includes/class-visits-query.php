@@ -1232,11 +1232,12 @@ class Post_Views_Counter_Visits_Query {
 	 *
 	 * @since 1.7.16
 	 *
+	 * @param bool $allow_group_flush Whether the terminal fallback may flush groups.
 	 * @return int New cache generation.
 	 */
-	public static function invalidate_read_cache() {
+	public static function invalidate_read_cache( $allow_group_flush = true ) {
 		if ( function_exists( 'Post_Views_Counter' ) && isset( Post_Views_Counter()->visits ) && Post_Views_Counter()->visits->is_measurement_fence_active() ) {
-			Post_Views_Counter()->visits->defer_measurement_fence_work( [ 'type' => 'visit_read_caches' ] );
+			Post_Views_Counter()->visits->defer_measurement_fence_work( [ 'type' => 'visit_read_caches', 'allow_group_flush' => $allow_group_flush ] );
 			return;
 		}
 
@@ -1300,7 +1301,7 @@ class Post_Views_Counter_Visits_Query {
 		self::set_read_cache_bypass( true );
 		$flushed = false;
 
-		if ( function_exists( 'wp_cache_supports' ) && wp_cache_supports( 'flush_group' ) ) {
+		if ( $allow_group_flush && function_exists( 'wp_cache_supports' ) && wp_cache_supports( 'flush_group' ) ) {
 			$flushed = true;
 
 			// The Views paired with Visits are keyed by the generation this

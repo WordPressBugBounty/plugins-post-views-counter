@@ -13,6 +13,97 @@ if ( ! defined( 'ABSPATH' ) )
 	exit;
 
 /**
+ * Per-site namespace for the Views read caches.
+ *
+ * Consumers that prime these caches can call get_key() with the prepared SQL;
+ * callers supporting older Core versions must first check that this class exists.
+ */
+class Post_Views_Counter_Views_Cache {
+	const OPTION = 'post_views_counter_views_cache_generation';
+	const GROUP = 'pvc-views-cache-generation';
+	const KEY = 'generation';
+
+	private static $generations = [];
+
+	/** @return string The current site's cache namespace pair. */
+	public static function get_generation() {
+		$site = get_current_blog_id();
+
+		if ( ! array_key_exists( $site, self::$generations ) ) {
+			if ( ! wp_using_ext_object_cache() ) {
+				self::$generations[$site] = 'local|' . wp_generate_uuid4();
+				return self::$generations[$site];
+			}
+
+			$generation = wp_cache_get( self::KEY, self::GROUP );
+
+			if ( ! is_string( $generation ) || strpos( $generation, '|' ) === false ) {
+				$token = (string) get_option( self::OPTION, '' );
+				$generation = $token . '|' . wp_generate_uuid4();
+				if ( ! wp_cache_add( self::KEY, $generation, self::GROUP ) )
+					$generation = $token . '|' . wp_generate_uuid4();
+			}
+
+			self::$generations[$site] = $generation;
+		}
+
+		return self::$generations[$site];
+	}
+
+	/** @param string $sql Prepared Views query. @param string|null $generation Explicit pair, or the request pair. @return string Namespaced key. */
+	public static function get_key( $sql, $generation = null ) {
+		return md5( get_current_blog_id() . '|' . ( $generation === null ? self::get_generation() : $generation ) . '|' . $sql );
+	}
+
+	/** @return array Distinct request and shared pairs to retire after a manual write. */
+	public static function get_retirement_generations() {
+		$site = get_current_blog_id();
+		$generations = [];
+		if ( isset( self::$generations[$site] ) )
+			$generations[] = self::$generations[$site];
+
+		// Bypass both the request memo and a persistent cache's local copy.
+		$shared = wp_cache_get( self::KEY, self::GROUP, true );
+		if ( is_string( $shared ) && strpos( $shared, '|' ) !== false && ! in_array( $shared, $generations, true ) )
+			$generations[] = $shared;
+
+		return $generations;
+	}
+
+	/** @return bool Whether retirement was established. */
+	public static function invalidate() {
+		$token = wp_generate_uuid4();
+		$updated = update_option( self::OPTION, $token, false );
+		$site = get_current_blog_id();
+
+		if ( ! $updated && get_option( self::OPTION, '' ) !== $token ) {
+			$retired = self::delete_generation();
+			self::$generations[$site] = $token . '|' . wp_generate_uuid4();
+			return $retired;
+		}
+
+		$generation = $token . '|' . wp_generate_uuid4();
+		if ( wp_cache_set( self::KEY, $generation, self::GROUP ) ) {
+			self::$generations[$site] = $generation;
+			return true;
+		}
+
+		$retired = self::delete_generation();
+		self::$generations[$site] = $token . '|' . wp_generate_uuid4();
+		return $retired;
+	}
+
+	/** @return bool Whether the shared generation was deleted or already absent. */
+	private static function delete_generation() {
+		if ( wp_cache_delete( self::KEY, self::GROUP ) )
+			return true;
+
+		wp_cache_get( self::KEY, self::GROUP, true, $found );
+		return ! $found;
+	}
+}
+
+/**
  * Get post views for a post or array of posts.
  *
  * @global object $wpdb
@@ -273,7 +364,7 @@ if ( ! function_exists( 'pvc_get_post_views' ) ) {
 		$query = $wpdb->prepare( "SELECT SUM(count) AS views FROM " . $wpdb->prefix . "post_views" . $where_clause, $numbers );
 
 		// calculate query hash
-		$query_hash = md5( $query );
+		$query_hash = Post_Views_Counter_Views_Cache::get_key( $query );
 
 		// get cached data
 		$post_views = wp_cache_get( $query_hash, 'pvc-get_post_views' );
@@ -706,7 +797,8 @@ if ( ! function_exists( 'pvc_get_views' ) ) {
 			return apply_filters( 'pvc_get_views', $args['fields'] === 'date=>views' && ! empty( $range ) ? $range : 0 );
 
 		// get cached data
-		$post_views = wp_cache_get( md5( $query ), 'pvc-get_views' );
+		$cache_key = Post_Views_Counter_Views_Cache::get_key( $query );
+		$post_views = wp_cache_get( $cache_key, 'pvc-get_views' );
 
 		// cached data not found?
 		if ( $post_views === false ) {
@@ -746,7 +838,7 @@ if ( ! function_exists( 'pvc_get_views' ) ) {
 				// set the cache expiration, 5 minutes by default
 				$expire = absint( apply_filters( 'pvc_object_cache_expire', 300 ) );
 
-				wp_cache_add( md5( $query ), $post_views, 'pvc-get_views', $expire );
+				wp_cache_add( $cache_key, $post_views, 'pvc-get_views', $expire );
 			} elseif ( ! $read ) {
 				/**
 				 * Fires when a Views read failed and its zeros are not stored

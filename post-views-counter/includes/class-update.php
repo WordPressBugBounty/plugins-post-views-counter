@@ -222,9 +222,7 @@ class Post_Views_Counter_Update {
 		if ( isset( $_POST['post_view_counter_update'], $_POST['post_view_counter_number'] ) ) {
 			if ( $_POST['post_view_counter_number'] === 'update_1' ) {
 				$this->update_1();
-
-				// update plugin version
-				update_option( 'post_views_counter_version', $pvc->defaults['version'], false );
+				$this->update_version( $pvc );
 			}
 		}
 
@@ -244,14 +242,28 @@ class Post_Views_Counter_Update {
 
 				$pvc->add_notice( $update_1_html, 'notice notice-info', false );
 			} else
-				// update plugin version
-				update_option( 'post_views_counter_version', $pvc->defaults['version'], false );
+				$this->update_version( $pvc );
 		}
 
 		// ensure integrations option exists
 		if ( ! get_option( 'post_views_counter_settings_integrations' ) ) {
 			add_option( 'post_views_counter_settings_integrations', $pvc->defaults['integrations'], null, false );
 		}
+	}
+
+	/**
+	 * Offer the setup card once when a site upgrades from a version older than 1.9.0.
+	 * A missing version is not evidence of an earlier installation.
+	 *
+	 * @param Post_Views_Counter $pvc Plugin instance.
+	 * @return void
+	 */
+	private function update_version( $pvc ) {
+		$previous = get_option( 'post_views_counter_version' );
+		$updated = update_option( 'post_views_counter_version', $pvc->defaults['version'], false );
+
+		if ( $updated && $previous && version_compare( $previous, '1.9.0', '<' ) )
+			$pvc->product_data->set( [ 'onboarding.eligible' => true ] );
 	}
 
 	/**

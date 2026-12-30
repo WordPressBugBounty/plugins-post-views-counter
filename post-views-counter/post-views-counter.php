@@ -2,7 +2,7 @@
 /*
 Plugin Name: Post Views Counter
 Description: Count and display post views, track site-wide visits, and see what content works – inside WordPress. Fast, easy to use and privacy-first.
-Version: 1.8.3
+Version: 1.9.0
 Author: dFactory
 Author URI: https://dfactory.co/
 Plugin URI: https://postviewscounter.com/
@@ -32,7 +32,7 @@ if ( ! class_exists( 'Post_Views_Counter' ) ) {
 	 * Post Views Counter final class.
 	 *
 	 * @class Post_Views_Counter
-	 * @version	1.8.3
+	 * @version	1.9.0
 	 */
 	final class Post_Views_Counter {
 
@@ -110,6 +110,7 @@ if ( ! class_exists( 'Post_Views_Counter' ) ) {
 			'other'		=> [
 				'import_meta_key'		=> 'views',
 				'deactivation_delete'	=> false,
+				'usage_tracking'		=> false,
 				'license'				=> ''
 			],
 			'integrations' => [
@@ -147,7 +148,7 @@ if ( ! class_exists( 'Post_Views_Counter' ) ) {
 				],
 				'schedule_version'		=> 1
 			],
-			'version'	=> '1.8.3'
+			'version'	=> '1.9.0'
 		];
 
 		// instances
@@ -162,6 +163,8 @@ if ( ! class_exists( 'Post_Views_Counter' ) ) {
 		public $settings;
 		public $settings_api;
 		public $import;
+		public $product_data;
+		public $onboarding;
 		public $visits;
 
 		/**
@@ -220,6 +223,7 @@ if ( ! class_exists( 'Post_Views_Counter' ) ) {
 					// initialize other classes
 					self::$instance->functions = new Post_Views_Counter_Functions();
 					self::$instance->visits = new Post_Views_Counter_Visits();
+					self::$instance->product_data = new Post_Views_Counter_Product_Data();
 
 					new Post_Views_Counter_Update();
 
@@ -227,6 +231,9 @@ if ( ! class_exists( 'Post_Views_Counter' ) ) {
 					self::$instance->emails_scheduler = new Post_Views_Counter_Emails_Scheduler();
 					self::$instance->import = new Post_Views_Counter_Import();
 
+					new Post_Views_Counter_Usage_Report();
+					self::$instance->onboarding = new Post_Views_Counter_Onboarding();
+					new Post_Views_Counter_Deactivation_Feedback();
 					new Post_Views_Counter_Admin();
 					new Post_Views_Counter_Query();
 
@@ -274,6 +281,7 @@ if ( ! class_exists( 'Post_Views_Counter' ) ) {
 			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-visits-query.php' );
 			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-functions.php' );
 			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-visits.php' );
+			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-product-data.php' );
 			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-update.php' );
 			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-settings-api.php' );
 			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-settings.php' );
@@ -294,6 +302,18 @@ if ( ! class_exists( 'Post_Views_Counter' ) ) {
 			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-status-report.php' );
 			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-status-delivery.php' );
 			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-settings-status.php' );
+			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-usage-report.php' );
+			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-onboarding.php' );
+			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-deactivation-feedback.php' );
+			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-import-runtime.php' );
+			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-import-writer.php' );
+			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-import-provider-custom-meta-key.php' );
+			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-import-provider-wp-postviews.php' );
+			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-import-provider-statify.php' );
+			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-import-provider-page-views-count.php' );
+			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-import-provider-koko-analytics.php' );
+			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-import-provider-visitor-traffic.php' );
+			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-import-provider-wp-stats-manager.php' );
 			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-import.php' );
 			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-admin.php' );
 			include_once( POST_VIEWS_COUNTER_PATH . 'includes/class-columns.php' );
@@ -757,6 +777,7 @@ if ( ! class_exists( 'Post_Views_Counter' ) ) {
 
 			// get current time
 			$current_time = time();
+			$first_visit = false;
 
 			if ( $this->options['general']['update_version'] < $current_update ) {
 				// check version, if update version is lower than plugin version, set update notice to true
@@ -773,8 +794,15 @@ if ( ! class_exists( 'Post_Views_Counter' ) ) {
 				// set activation date
 				$activation_date = get_option( 'post_views_counter_activation_date' );
 
-				if ( $activation_date === false )
+				if ( $activation_date === false ) {
+					// this date only starts the review notice; when the plugin was activated is not known
+					$this->product_data->set( [ 'activation_source' => 'unknown' ] );
 					update_option( 'post_views_counter_activation_date', $current_time );
+				}
+
+				// a date recorded at activation must not bring the notice forward: its two
+				// weeks start at the first visit by someone who can see it
+				$first_visit = $this->product_data->get( 'activation_source' ) === 'activation';
 			}
 
 			// display current version notice
@@ -786,8 +814,10 @@ if ( ! class_exists( 'Post_Views_Counter' ) ) {
 				$activation_date = get_option( 'post_views_counter_activation_date' );
 
 				if ( (int) $this->options['general']['update_delay_date'] === 0 ) {
-					if ( $activation_date + 2 * WEEK_IN_SECONDS > $current_time )
-						$this->options['general']['update_delay_date'] = $activation_date + 2 * WEEK_IN_SECONDS;
+					$notice_start = $first_visit ? $current_time : $activation_date;
+
+					if ( $notice_start + 2 * WEEK_IN_SECONDS > $current_time )
+						$this->options['general']['update_delay_date'] = $notice_start + 2 * WEEK_IN_SECONDS;
 					else
 						$this->options['general']['update_delay_date'] = $current_time;
 
@@ -795,11 +825,40 @@ if ( ! class_exists( 'Post_Views_Counter' ) ) {
 				}
 
 				if ( ( ! empty( $this->options['general']['update_delay_date'] ) ? (int) $this->options['general']['update_delay_date'] : $current_time ) <= $current_time ) {
-					$review_notice_brand_url = esc_url( $this->get_postviewscounter_url( '/', 'link', 'review-notice', 'review-notice-brand-link', 'free' ) );
-
-					$this->add_notice( sprintf( __( "Hey, you've been using <strong>Post Views Counter</strong> for more than %s.", 'post-views-counter' ), human_time_diff( $activation_date, $current_time ) ) . '<br />' . __( 'Could you please do me a BIG favor and give it a 5-star rating on WordPress to help us spread the word and boost our motivation.', 'post-views-counter' ) . '<br /><br />' . __( 'Your help is much appreciated. Thank you very much', 'post-views-counter' ) . ' ~ <strong>Bartosz Arendt</strong>, ' . __( 'founder of', 'post-views-counter' ) . ' <a href="' . $review_notice_brand_url . '" target="_blank">Post Views Counter</a>.' . '<br /><br />' . '<a href="https://wordpress.org/support/plugin/post-views-counter/reviews/?filter=5#new-post" class="pvc-dismissible-notice" target="_blank" rel="noopener">' . __( 'Ok, you deserve it', 'post-views-counter' ) . '</a><br /><a href="#" class="pvc-dismissible-notice pvc-delay-notice" rel="noopener">' . __( 'Nope, maybe later', 'post-views-counter' ) . '</a><br /><a href="#" class="pvc-dismissible-notice" rel="noopener">' . __( 'I already did', 'post-views-counter' ) . '</a>', 'notice notice-info is-dismissible pvc-notice' );
+					add_action( 'admin_notices', [ $this, 'render_review_notice' ] );
 				}
 			}
+		}
+
+		/**
+		 * Print the review request, except where the usage data request shows and
+		 * for a while after agreeing to it: one favor at a time.
+		 *
+		 * @return void
+		 */
+		public function render_review_notice() {
+			if ( (int) $this->product_data->get( 'review_paused_until', 0 ) > time() || $this->onboarding->is_usage_request_on_screen() )
+				return;
+
+			// the stored date can then be much later than the first use
+			if ( $this->product_data->get_activation_age() === 'unknown' )
+				/* translators: %s: plugin name */
+				$text = sprintf( esc_html__( 'You\'ve been using %s for some time. If you find it useful, could you leave a short review on WordPress.org? It helps other site owners find it and keeps us motivated.', 'post-views-counter' ), '<strong>Post Views Counter</strong>' );
+			else
+				/* translators: 1: plugin name, 2: how long the plugin has been used, for example "3 weeks" */
+				$text = sprintf( esc_html__( 'You\'ve been using %1$s for about %2$s. If you find it useful, could you leave a short review on WordPress.org? It helps other site owners find it and keeps us motivated.', 'post-views-counter' ), '<strong>Post Views Counter</strong>', esc_html( human_time_diff( (int) get_option( 'post_views_counter_activation_date' ), time() ) ) );
+			/* translators: 1: name, 2: plugin name */
+			$signature = sprintf( esc_html__( 'Thank you! ~ %1$s, founder of %2$s', 'post-views-counter' ), '<strong>Bartosz Arendt</strong>', 'Post Views Counter' );
+
+			echo '
+			<div class="notice notice-info is-dismissible pvc-notice pvc-review-notice">
+				<p>' . $text . '<br />' . $signature . '</p>
+				<p>
+					<a href="https://wordpress.org/support/plugin/post-views-counter/reviews/#new-post" class="button button-primary pvc-dismissible-notice" target="_blank" rel="noopener">' . esc_html__( 'Leave a review', 'post-views-counter' ) . '</a>
+					<button type="button" class="button-link pvc-dismissible-notice pvc-delay-notice" style="margin-inline: 12px;">' . esc_html__( 'Maybe later', 'post-views-counter' ) . '</button>
+					<button type="button" class="button-link pvc-dismissible-notice">' . esc_html__( 'Don\'t ask again', 'post-views-counter' ) . '</button>
+				</p>
+			</div>';
 		}
 
 		/**
@@ -1069,6 +1128,9 @@ if ( ! class_exists( 'Post_Views_Counter' ) ) {
 			$failure_reason = '';
 			$activation_state = false;
 
+			// the evidence of an earlier setup, before anything below writes its own
+			$new_site = $this->product_data->is_new_site();
+
 			try {
 				$activation_state = $this->visits instanceof Post_Views_Counter_Visits ? $this->visits->prepare_site_activation( $explicit, $failure_reason ) : 'normal';
 
@@ -1138,6 +1200,9 @@ if ( ! class_exists( 'Post_Views_Counter' ) ) {
 				add_option( 'post_views_counter_settings_other', $this->defaults['other'], null, false );
 				add_option( 'post_views_counter_settings_emails', $this->get_default_emails_settings(), null, false );
 				add_option( 'post_views_counter_version', $this->defaults['version'], null, false );
+
+				if ( $new_site && $visits_ready )
+					$this->product_data->start_new_site();
 
 				if ( $migrate_visits && $visits_ready && $this->visits instanceof Post_Views_Counter_Visits )
 					$this->visits->refresh_availability( true );
@@ -1331,6 +1396,7 @@ if ( ! class_exists( 'Post_Views_Counter' ) ) {
 				delete_option( 'post_views_counter_settings_emails' );
 				delete_option( 'post_views_counter_activation_date' );
 				delete_option( 'post_views_counter_version' );
+				delete_option( Post_Views_Counter_Product_Data::OPTION_NAME );
 
 				// delete transients
 				delete_transient( 'post_views_counter_ip_cache' );
@@ -1339,6 +1405,7 @@ if ( ! class_exists( 'Post_Views_Counter' ) ) {
 
 			// remove schedule
 			wp_clear_scheduled_hook( 'pvc_reset_counts' );
+			wp_clear_scheduled_hook( Post_Views_Counter_Usage_Report::HOOK );
 
 			if ( $this->visits instanceof Post_Views_Counter_Visits )
 				$this->visits->clear_schema_sweep();
@@ -1388,6 +1455,21 @@ if ( ! class_exists( 'Post_Views_Counter' ) ) {
 		}
 
 		/**
+		 * Refresh rebuilt settings assets during development, even between version bumps.
+		 */
+		private function get_settings_asset_version( $path ) {
+			if ( ( defined( 'SCRIPT_DEBUG' ) && SCRIPT_DEBUG ) || ( defined( 'WP_DEBUG' ) && WP_DEBUG ) ) {
+				$file = POST_VIEWS_COUNTER_PATH . $path;
+				$modified = is_readable( $file ) ? filemtime( $file ) : false;
+
+				if ( $modified !== false )
+					return (string) $modified;
+			}
+
+			return $this->defaults['version'];
+		}
+
+		/**
 		 * Enqueue admin scripts and styles.
 		 *
 		 * @global string $post_type
@@ -1402,11 +1484,11 @@ if ( ! class_exists( 'Post_Views_Counter' ) ) {
 			global $wp_version;
 
 			// register styles
-			wp_register_style( 'pvc-admin', POST_VIEWS_COUNTER_URL . '/css/admin-settings.css', [], $this->defaults['version'] );
+			wp_register_style( 'pvc-admin', POST_VIEWS_COUNTER_URL . '/css/admin-settings.css', [], $this->get_settings_asset_version( 'css/admin-settings.css' ) );
 			wp_register_style( 'pvc-admin-post-style', POST_VIEWS_COUNTER_URL . '/css/admin-post.css', [], $this->defaults['version'] );
 
 			// register scripts
-			wp_register_script( 'pvc-admin-settings', POST_VIEWS_COUNTER_URL . '/js/admin-settings.js', [ 'jquery' ], $this->defaults['version'] );
+			wp_register_script( 'pvc-admin-settings', POST_VIEWS_COUNTER_URL . '/js/admin-settings.js', [ 'jquery' ], $this->get_settings_asset_version( 'js/admin-settings.js' ) );
 			wp_register_script( 'pvc-admin-post', POST_VIEWS_COUNTER_URL . '/js/admin-post.js', [ 'jquery' ], $this->defaults['version'] );
 			wp_register_script( 'pvc-admin-quick-edit', POST_VIEWS_COUNTER_URL . '/js/admin-quick-edit.js', [ 'jquery' ], $this->defaults['version'] );
 
@@ -1423,6 +1505,21 @@ if ( ! class_exists( 'Post_Views_Counter' ) ) {
 					'resetToDefaults'	=> esc_html__( 'Are you sure you want to reset these settings to defaults?', 'post-views-counter' ),
 					'resetViews'		=> esc_html__( 'Are you sure you want to delete all existing data?', 'post-views-counter' ),
 					'importViews'		=> esc_html__( 'Are you sure you want to import views now?', 'post-views-counter' ),
+					'importSteps' => [
+						'action' => 'pvc_import',
+						'url' => admin_url( 'admin-ajax.php' ),
+						'nonce' => wp_create_nonce( 'pvc_import' ),
+						'pollInterval' => 1000,
+						'confirm' => __( 'Are you sure you want to import views now?', 'post-views-counter' ),
+						'reading' => __( 'Reading:', 'post-views-counter' ),
+						'writing' => __( 'Writing…', 'post-views-counter' ),
+						'resume' => __( 'Resume', 'post-views-counter' ),
+						'discard' => __( 'Discard', 'post-views-counter' ),
+						'reference' => __( 'Support reference:', 'post-views-counter' ),
+						'error' => __( 'The import could not continue. Check its status before continuing.', 'post-views-counter' ),
+						'interrupted' => __( 'The request was interrupted. Check the status before continuing.', 'post-views-counter' ),
+						'mayHaveFinished' => __( 'The import may have finished; check the result below before trying again.', 'post-views-counter' )
+					],
 					'testEmail'			=> [
 						'invalidResponse' => esc_html__( 'The test email request did not return a valid response.', 'post-views-counter' ),
 						'unexpectedError' => esc_html__( 'The test email request could not be completed. Please try again.', 'post-views-counter' )

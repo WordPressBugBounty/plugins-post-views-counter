@@ -155,8 +155,7 @@ class Post_Views_Counter_Settings {
 	 * @return void
 	 */
 	public function settings_sidebar( $setting = '', $page_type = '', $url_page = '', $tab_key = 'general' ) {
-		// the Status tab has no sidebar, before the unknown-tab fallback below
-		if ( $tab_key === 'status' || class_exists( 'Post_Views_Counter_Pro' ) ) {
+		if ( class_exists( 'Post_Views_Counter_Pro' ) ) {
 			return;
 		}
 
@@ -170,40 +169,21 @@ class Post_Views_Counter_Settings {
 
 		$tab_content = $content[$tab_key];
 
-		// build body HTML
-		$body_html = '<h4 class="pvc-sidebar-subtitle">' . esc_html( $tab_content['subtitle'] ) . '</h4>';
+		$html = '<p class="pvc-panel-lead">' . esc_html( $tab_content['subtitle'] ) . '</p>';
 
-		// add bullets if present
-		if ( ! empty( $tab_content['bullets'] ) ) {
-			foreach ( $tab_content['bullets'] as $bullet ) {
-				$body_html .= '<p><span class="pvc-icon pvc-icon-check"></span>' . $bullet . '</p>';
-			}
-		}
+		if ( ! empty( $tab_content['bullets'] ) )
+			$html .= '<ul class="pvc-panel-list"><li>' . implode( '</li><li>', array_map( 'esc_html', $tab_content['bullets'] ) ) . '</li></ul>';
 
-		// add one-liner
-		$body_html .= '<div class="pvc-sidebar-one-liner">' . esc_html( $tab_content['one_liner'] ) . '</div>';
+		$html .= '<p>' . esc_html( $tab_content['one_liner'] ) . '</p>';
+		$html .= '<p class="pvc-panel-actions"><a href="' . esc_url( Post_Views_Counter()->get_postviewscounter_url( '/upgrade/', 'button', 'upgrade-to-pro', 'settings-sidebar-upgrade-button', 'free' ) ) . '" class="button pvc-button" target="_blank">' . esc_html__( 'Upgrade to Pro', 'post-views-counter' ) . ' &rarr;</a></p>';
+		$html .= '<p class="pvc-panel-note">' . esc_html__( 'Starting from $29.50 for the first year', 'post-views-counter' ) . '<br />' . esc_html__( '14-day money back guarantee.', 'post-views-counter' ) . '</p>';
 
-		echo '
-		<div class="post-views-sidebar">
-			<div class="post-views-credits">
-				<div class="inside">
-					<div class="inner">
-						<div class="pvc-sidebar-info">
-							<div class="pvc-sidebar-head">
-								<h3 class="pvc-sidebar-title">' . 'Post Views Counter' . '</h3>
-							</div>
-							<div class="pvc-sidebar-body">
-								' . $body_html . '
-							</div>
-							<div class="pvc-sidebar-footer">
-								<a href="' . esc_url( Post_Views_Counter()->get_postviewscounter_url( '/upgrade/', 'button', 'upgrade-to-pro', 'settings-sidebar-upgrade-button', 'free' ) ) . '" class="button button-secondary button-hero pvc-button" target="_blank">' . esc_html__( 'Upgrade to Pro', 'post-views-counter' ) . ' &rarr;</a>
-								<p>' . esc_html__( 'Starting from $29 per year', 'post-views-counter' ) . '<br />' . esc_html__( '14-day money back guarantee.', 'post-views-counter' ) . '</p>
-							</div>
-						</div>
-					</div>
-				</div>
-			</div>
-		</div>';
+		echo Post_Views_Counter()->functions->get_panel_html( [
+			'id'	=> 'pvc-upgrade',
+			'title'	=> 'Post Views Counter',
+			'badge'	=> 'PRO',
+			'body'	=> $html
+		] );
 	}
 
 	/**
@@ -263,6 +243,16 @@ class Post_Views_Counter_Settings {
 					__( 'Support for posts and other content types', 'post-views-counter' )
 				],
 				'one_liner' => __( 'Upgrade to Pro to migrate historical view data without losing control over existing counts.', 'post-views-counter' )
+			],
+			// beside possible problems: help and extras, never a paid fix for free counting
+			'status' => [
+				'subtitle'  => __( 'Direct help when you need it', 'post-views-counter' ),
+				'bullets'   => [
+					__( 'One year of direct support and updates', 'post-views-counter' ),
+					__( 'Fast AJAX counting for busy sites', 'post-views-counter' ),
+					__( 'Reports by date, post and author', 'post-views-counter' )
+				],
+				'one_liner' => __( 'All checks on this tab are free. Pro adds direct support and more ways to count and report views.', 'post-views-counter' )
 			]
 		];
 	}
@@ -807,8 +797,7 @@ class Post_Views_Counter_Settings {
 	public function settings_page_class( $class ) {
 		$is_pro = class_exists( 'Post_Views_Counter_Pro' );
 
-		// the Status tab has no sidebar
-		if ( ! $is_pro && ! in_array( 'status-settings', (array) $class, true ) )
+		if ( ! $is_pro )
 			$class[] = 'has-sidebar';
 
 		return $class;
@@ -894,6 +883,10 @@ class Post_Views_Counter_Settings {
 		$capability = apply_filters( 'pvc_settings_capability', 'manage_options' );
 
 		if ( ! current_user_can( $capability ) )
+			return $input;
+
+		// The import AJAX handler saves prepared settings, but never submits the form.
+		if ( doing_action( 'wp_ajax_pvc_import' ) )
 			return $input;
 
 		global $wpdb;
@@ -1021,20 +1014,40 @@ class Post_Views_Counter_Settings {
 	private function reset_views_data() {
 		global $wpdb;
 
-		$pvc = Post_Views_Counter();
-		$visits = $pvc->visits instanceof Post_Views_Counter_Visits ? $pvc->visits : null;
-
 		if ( function_exists( 'Post_Views_Counter_Pro' ) ) {
 			$pro = Post_Views_Counter_Pro();
 			$pro_counter = isset( $pro->counter ) ? $pro->counter : null;
-
 			if ( ! is_object( $pro_counter ) || ! method_exists( $pro_counter, 'supports_queue_generation' ) || ! $pro_counter->supports_queue_generation() ) {
-					add_settings_error( 'reset_post_views', 'reset_post_views', __( 'Queued counts cannot be retired safely. Update or deactivate Post Views Counter Pro before retrying.', 'post-views-counter' ), 'error' );
+				add_settings_error( 'reset_post_views', 'reset_post_views', __( 'Queued counts cannot be retired safely. Update or deactivate Post Views Counter Pro before retrying.', 'post-views-counter' ), 'error' );
 				return;
 			}
 		}
+		$lock = new Post_Views_Counter_Import_Site_Lock( $wpdb );
+		$result = $lock->run( function ( $lock ) {
+			$discard = Post_Views_Counter()->import->steps()->discard_for_reset_locked( $lock );
+			if ( $discard['code'] !== 'ok' )
+				return $discard;
+			$this->reset_views_data_locked( $lock );
+			return [ 'code' => 'ok' ];
+		} );
+		if ( $result['code'] === 'writer_unavailable' ) {
+			$this->reset_views_data_locked( null );
+			return;
+		}
+		if ( $result['code'] === 'busy' )
+			add_settings_error( 'reset_post_views', 'reset_post_views', __( 'An import is being written. Try again in a moment.', 'post-views-counter' ), 'error' );
+		elseif ( $result['code'] !== 'ok' )
+			add_settings_error( 'reset_post_views', 'reset_post_views', __( 'Error occurred. All existing data were not deleted.', 'post-views-counter' ), 'error' );
+	}
 
-		$reset_locked = $visits === null || $visits->begin_measurement_fence();
+	/** Run the reset fence with the import lock, or without it on an unsupported writer. */
+	private function reset_views_data_locked( $lock ) {
+		global $wpdb;
+
+		$pvc = Post_Views_Counter();
+		$visits = $pvc->visits instanceof Post_Views_Counter_Visits ? $pvc->visits : null;
+
+		$reset_locked = ( $lock !== null || $visits !== null ) && ( $lock === null || ( $lock->same_site() && $lock->owns_lock() ) ) && ( $visits === null || $visits->begin_measurement_fence() );
 
 		if ( ! $reset_locked ) {
 			add_settings_error( 'reset_post_views', 'reset_post_views', __( 'Error occurred. All existing data were not deleted.', 'post-views-counter' ), 'error' );
@@ -1048,7 +1061,26 @@ class Post_Views_Counter_Settings {
 		$fence_result = [ 'unlocked' => false, 'flushed' => false ];
 
 		try {
-			if ( $visits !== null ) {
+			if ( $lock === null ) {
+				// Best-effort only: a database router may read a replica or change writers during this request.
+				$sql = $wpdb->prepare( "SELECT option_value FROM `{$wpdb->options}` WHERE option_name = %s", 'pvc_import_state' );
+				$read = $wpdb->query( $sql );
+				if ( $read === false )
+					$result = 'import_state_unreadable';
+				elseif ( $read > 0 ) {
+					$raw = $wpdb->get_var();
+					$state = is_string( $raw ) && is_serialized( $raw ) ? @unserialize( $raw, [ 'allowed_classes' => false ] ) : null;
+					if ( ! is_array( $state ) || ! isset( $state['phase'] ) || ! in_array( $state['phase'], [ 'complete', 'summarized', 'failed', 'reading', 'ready_to_write', 'writing' ], true ) )
+						$result = 'import_state_unreadable';
+					elseif ( ! in_array( $state['phase'], [ 'complete', 'summarized', 'failed' ], true ) )
+						$result = 'import_unfinished';
+				}
+			}
+			if ( $result !== 'failed' ) {
+				// Refuse before changing Visits or Views.
+			} elseif ( $lock !== null && ( ! $lock->same_site() || ! $lock->owns_lock() ) ) {
+				$result = 'entry_failed';
+			} elseif ( $visits !== null ) {
 				$entry = $visits->enter_visit_reset_v0( $timestamp );
 
 				if ( $entry['code'] !== 'completed' ) {
@@ -1060,16 +1092,20 @@ class Post_Views_Counter_Settings {
 				}
 			}
 
-			if ( $result !== 'entry_failed' && $wpdb->query( 'TRUNCATE TABLE ' . $wpdb->prefix . 'post_views' ) === false )
+			if ( $result === 'failed' && ( ( $lock !== null && ( ! $lock->same_site() || ! $lock->owns_lock() ) ) || $wpdb->query( 'TRUNCATE TABLE ' . $wpdb->prefix . 'post_views' ) === false ) )
 				$result = 'truncate_failed';
 
 			if ( $result === 'failed' && $visits !== null ) {
-				$completion = $visits->complete_visit_reset_v0( $entry['raw'], $timestamp );
-				$result = $completion['code'] === 'completed' ? 'completed' : 'completion_failed';
+				if ( $lock !== null && ( ! $lock->same_site() || ! $lock->owns_lock() ) )
+					$result = 'completion_failed';
+				else {
+					$completion = $visits->complete_visit_reset_v0( $entry['raw'], $timestamp );
+					$result = $completion['code'] === 'completed' ? 'completed' : 'completion_failed';
+				}
 			} elseif ( $result === 'failed' )
 				$result = 'completed';
 		} finally {
-			if ( $visits !== null )
+			if ( $visits !== null && ( $lock === null || $lock->same_connection() ) )
 				$fence_result = $visits->end_measurement_fence();
 		}
 
@@ -1084,10 +1120,10 @@ class Post_Views_Counter_Settings {
 			return;
 		}
 
-		if ( $visits !== null && $result !== 'entry_failed' && $result !== 'retirement_failed' ) {
+		if ( $visits !== null && ! in_array( $result, [ 'entry_failed', 'retirement_failed', 'import_state_unreadable', 'import_unfinished' ], true ) ) {
 			$promotion_raw = $result === 'completed' ? $completion['raw'] : $entry['raw'];
 
-			if ( ! is_string( $promotion_raw ) || ! $visits->promote_visit_reset_v0( $promotion_raw ) )
+			if ( ! is_string( $promotion_raw ) || ( $lock !== null && ( ! $lock->same_site() || ! $lock->owns_lock() ) ) || ! $visits->promote_visit_reset_v0( $promotion_raw ) )
 				$result = 'promotion_failed';
 		}
 
@@ -1106,6 +1142,10 @@ class Post_Views_Counter_Settings {
 			else
 				add_settings_error( 'reset_post_views', 'reset_post_views', __( 'Views were deleted, but some related data could not be deleted. Use Delete Views again to retry.', 'post-views-counter' ), 'error' );
 		}
+		elseif ( $result === 'import_unfinished' )
+			add_settings_error( 'reset_post_views', 'reset_post_views', __( 'An import is unfinished, so no data was deleted. Temporarily deactivate the plugin that added the db.php drop-in or replaces wpdb. If you still want to erase all counts, try Delete Views again; this also discards the unfinished import. In Import, where Resume or Discard are shown, a successful Discard clears the saved progress and leaves counts unchanged. Resume continues the import, which may change counts. These actions may be refused. If you need help or the retry fails, ask your host or developer, or your network administrator on multisite.', 'post-views-counter' ), 'error' );
+		elseif ( $result === 'import_state_unreadable' )
+			add_settings_error( 'reset_post_views', 'reset_post_views', __( 'Import state could not be read, so no data was deleted. Temporarily deactivate the plugin that added the db.php drop-in or replaces wpdb, then try Delete Views again if you still want to erase all counts. If you need help or the retry fails, ask your host or developer, or your network administrator on multisite.', 'post-views-counter' ), 'error' );
 		elseif ( $result === 'entry_failed' )
 			add_settings_error( 'reset_post_views', 'reset_post_views', __( 'Visits state could not be reset safely, so no data was deleted.', 'post-views-counter' ), 'error' );
 		else

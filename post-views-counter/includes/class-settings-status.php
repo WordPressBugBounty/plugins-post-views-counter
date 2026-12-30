@@ -96,6 +96,7 @@ class Post_Views_Counter_Settings_Status {
 
 		// after the settings API registers the option tabs
 		add_action( 'admin_init', [ $this, 'register_section' ], 12 );
+		add_action( 'pvc_settings_panels', [ $this, 'render_verdict' ] );
 	}
 
 	/**
@@ -186,6 +187,18 @@ class Post_Views_Counter_Settings_Status {
 	}
 
 	/**
+	 * Render the verdict above the Status tab, in line with other notices and
+	 * as wide as they are.
+	 *
+	 * @param string $tab_key Current tab.
+	 * @return void
+	 */
+	public function render_verdict( $tab_key ) {
+		if ( $tab_key === 'status' && $this->can_collect() )
+			echo $this->get_verdict_html( $this->count_severities( $this->get_checks() ) );
+	}
+
+	/**
 	 * Render the Status tab.
 	 *
 	 * @return void
@@ -197,8 +210,6 @@ class Post_Views_Counter_Settings_Status {
 		$checks = $this->get_checks();
 		$counts = $this->count_severities( $checks );
 		$collapse = $counts['critical'] + $counts['warning'] > 0;
-
-		echo $this->get_verdict_html( $counts );
 
 		foreach ( self::DISPLAY_SECTIONS as $group => $groups ) {
 			$group_checks = $this->get_section_checks( $checks, $groups );
@@ -242,6 +253,10 @@ class Post_Views_Counter_Settings_Status {
 
 			if ( $group === 'delivery' )
 				echo $this->get_delivery_controls_html( $checks );
+
+			// the setup card is in the sidebar until it is dismissed
+			if ( $group === 'data_storage' && ! $this->pvc->onboarding->is_setup_visible() )
+				echo $this->get_setup_link_html();
 
 			echo '</div>';
 		}
@@ -297,6 +312,17 @@ class Post_Views_Counter_Settings_Status {
 		}
 
 		return $this->checks;
+	}
+
+	/**
+	 * The facts behind this request's checks.
+	 *
+	 * @return array|null Null when this request may not collect them.
+	 */
+	public function get_facts() {
+		$this->get_checks();
+
+		return $this->facts;
 	}
 
 	/**
@@ -472,7 +498,17 @@ class Post_Views_Counter_Settings_Status {
 		$detail = $fact['value']['ips_count'] > 0 ? $this->get_ip_detail( $facts['ip_resolution'] ) : [];
 
 		/* translators: %s: excluded visitors */
-		return $this->check( 'pvc_exclusions', 'counting_rules', 'good', sprintf( __( 'Not counted: %s.', 'post-views-counter' ), wp_sprintf( '%l', $excluded ) ), $detail, $scope, $fact['observed_at'] );
+		$title = sprintf( __( 'Not counted: %s.', 'post-views-counter' ), wp_sprintf( '%l', $excluded ) );
+
+		// most visitors of most sites are guests, so their views are lost
+		if ( in_array( 'guests', $groups, true ) ) {
+			$check = $this->check( 'pvc_exclusions', 'counting_rules', 'warning', __( 'Guests are excluded, so only logged-in users are counted. On most sites that leaves out nearly every visitor.', 'post-views-counter' ), array_merge( [ $title ], $detail ), $scope, $fact['observed_at'] );
+			$check['action'] = [ 'label' => __( 'Review the exclusions', 'post-views-counter' ), 'url' => $this->get_tab_url( 'general' ) ];
+
+			return $check;
+		}
+
+		return $this->check( 'pvc_exclusions', 'counting_rules', 'good', $title, $detail, $scope, $fact['observed_at'] );
 	}
 
 	/**
@@ -678,10 +714,15 @@ class Post_Views_Counter_Settings_Status {
 				$detail = [];
 				break;
 
-			case 'network_error':
 			case 'timed_out':
+				/* translators: 1: this browser or the server, 2: request being tested, 3: timeout in seconds */
+				$title = sprintf( __( 'From %1$s, the test of %2$s timed out after %3$d seconds.', 'post-views-counter' ), $where, $transport, Post_Views_Counter_Status_Delivery::TIMEOUT );
+				$detail = [ __( 'Run the checks again. A slow response can cause a timeout even when the request reaches the site.', 'post-views-counter' ) ];
+				break;
+
+			case 'network_error':
 				/* translators: 1: this browser or the server, 2: counting request */
-				$title = sprintf( $run['result'] === 'timed_out' ? __( 'From %1$s, %2$s got no answer in time. Views sent this way may not be counted. Whether other visitors are affected is not known.', 'post-views-counter' ) : __( 'From %1$s, %2$s failed without an answer. Views sent this way may not be counted. Whether other visitors are affected is not known.', 'post-views-counter' ), $where, $transport );
+				$title = sprintf( __( 'From %1$s, %2$s failed without an answer. Views sent this way may not be counted. Whether other visitors are affected is not known.', 'post-views-counter' ), $where, $transport );
 				$detail = [];
 				break;
 
@@ -722,7 +763,8 @@ class Post_Views_Counter_Settings_Status {
 			/* translators: %d: HTTP status */
 			'blocked'			=> [ 'warning', sprintf( __( 'Opening a published post as a visitor was refused (HTTP %d).', 'post-views-counter' ), (int) $scan['status'] ) ],
 			'network_error'		=> [ 'unknown', __( 'Your server could not open a published post.', 'post-views-counter' ) ],
-			'timed_out'			=> [ 'unknown', __( 'Your server could not open a published post in time.', 'post-views-counter' ) ]
+			/* translators: %d: page request timeout in seconds */
+			'timed_out'			=> [ 'unknown', sprintf( __( 'The page request timed out after %d seconds. Your server could not check for the counting script.', 'post-views-counter' ), Post_Views_Counter_Status_Delivery::TIMEOUT ) ]
 		];
 		list( $severity, $title ) = isset( $results[ $scan['result'] ] ) ? $results[ $scan['result'] ] : [ 'unknown', __( 'Whether a published post has the counting script is unknown.', 'post-views-counter' ) ];
 		$detail = [];
@@ -1129,7 +1171,8 @@ class Post_Views_Counter_Settings_Status {
 	}
 
 	/**
-	 * Views today and in the past 14 days, and the last day with Views.
+	 * Stored post Views today and in the past 14 days, and the last day with
+	 * them, in the counting clock.
 	 *
 	 * @param array $facts Facts keyed by id.
 	 * @return array
@@ -1137,9 +1180,14 @@ class Post_Views_Counter_Settings_Status {
 	private function get_activity_check( $facts ) {
 		$fact = $facts['counting_activity'];
 		$utc = $facts['counting_clock']['value']['count_time'] !== 'local';
-		$zone = $utc ? 'UTC' : $facts['counting_clock']['value']['site_timezone'];
-		/* translators: %s: time zone */
-		$scope = sprintf( __( 'Days are counted in %s; today is still in progress.', 'post-views-counter' ), $zone );
+		/* translators: %s: site time zone */
+		$zone = $utc ? 'UTC' : sprintf( __( 'site time, %s', 'post-views-counter' ), $facts['counting_clock']['value']['site_timezone'] );
+		/* translators: %s: counting time zone */
+		$scope = sprintf( __( 'Covers stored Views of existing posts. Days are counted in %s; today is still in progress. Results can come from a cache and lag behind the database.', 'post-views-counter' ), $zone );
+
+		// buffered Views reach the table only when the queue is saved
+		if ( ! empty( $facts['buffering']['value']['in_effect'] ) )
+			$scope .= ' ' . __( 'Views collected in the object cache appear after they are saved.', 'post-views-counter' );
 
 		if ( ! $fact['available'] ) {
 			$reasons = [
@@ -1153,19 +1201,23 @@ class Post_Views_Counter_Settings_Status {
 		}
 
 		if ( $fact['value']['last_day'] === null )
-			return $this->check( 'pvc_counting_activity', 'data_storage', 'recommended', __( 'No Views in the past 14 days. A quiet site can have none. To test, open a counted post as a visitor who is not excluded, then check again.', 'post-views-counter' ), [], $scope, $fact['observed_at'] );
+			/* translators: %s: counting time zone */
+			return $this->check( 'pvc_counting_activity', 'data_storage', 'recommended', sprintf( __( 'No stored post Views in the past 14 days (%s). A quiet site can have none. To test, open a counted post as a visitor who is not excluded, then check again.', 'post-views-counter' ), $zone ), [], $scope, $fact['observed_at'] );
 
 		$days = $fact['value']['days'];
 		$today = isset( $days[ $fact['value']['today'] ] ) ? (int) $days[ $fact['value']['today'] ] : 0;
-		/* translators: 1: Views today, 2: Views in the past 14 days */
-		$title = sprintf( __( 'Views today so far: %1$s. Views in the past 14 days, including today: %2$s.', 'post-views-counter' ), number_format_i18n( $today ), number_format_i18n( array_sum( $days ) ) );
+		$detail = [];
+		/* translators: 1: counting time zone, 2: Views today, 3: Views in the past 14 days */
+		$title = sprintf( __( 'Stored post Views today so far (%1$s): %2$s. In the past 14 days, including today: %3$s.', 'post-views-counter' ), $zone, number_format_i18n( $today ), number_format_i18n( array_sum( $days ) ) );
 
 		// without Views today, the last day with Views shows when counting was last seen
-		if ( $today === 0 )
+		if ( $today === 0 ) {
 			/* translators: %s: date */
-			$title .= ' ' . sprintf( __( 'Last day with Views: %s.', 'post-views-counter' ), $this->format_day( $fact['value']['last_day'] ) );
+			$title .= ' ' . sprintf( __( 'Last day with stored post Views: %s.', 'post-views-counter' ), $this->format_day( $fact['value']['last_day'] ) );
+			$detail[] = __( 'The day is still in progress, so a zero so far does not show that counting stopped.', 'post-views-counter' );
+		}
 
-		return $this->check( 'pvc_counting_activity', 'data_storage', 'good', $title, [], $scope, $fact['observed_at'] );
+		return $this->check( 'pvc_counting_activity', 'data_storage', 'good', $title, $detail, $scope, $fact['observed_at'] );
 	}
 
 	/**
@@ -1646,7 +1698,7 @@ class Post_Views_Counter_Settings_Status {
 
 		/* translators: %s: date and time */
 		$html .= '<p>' . esc_html( sprintf( __( 'Checked %s.', 'post-views-counter' ), $this->format_time( $this->checked_at ) ) ) . '</p>';
-		$html .= '<p class="description">' . esc_html__( 'This page changes no settings and counts no views. It describes the checks that ran; it does not certify that counting works.', 'post-views-counter' ) . '</p>';
+		$html .= '<p class="description">' . esc_html__( 'These checks change no settings and count no views. They show what was found, but do not certify that counting works.', 'post-views-counter' ) . '</p>';
 		return wp_get_admin_notice( $html, [
 			'type'				=> $this->get_notice_type( $counts ),
 			'dismissible'		=> false,
@@ -1656,7 +1708,8 @@ class Post_Views_Counter_Settings_Status {
 	}
 
 	/**
-	 * One severity mapping for both the notice and the tab indicator.
+	 * One severity mapping for both the notice and the tab indicator. A
+	 * recommendation is not a problem: a usual new site has some.
 	 *
 	 * @param array $counts Counts keyed by severity.
 	 * @return string WordPress notice type.
@@ -1665,7 +1718,7 @@ class Post_Views_Counter_Settings_Status {
 		if ( $counts['critical'] > 0 )
 			return 'error';
 
-		return $counts['warning'] + $counts['recommended'] > 0 ? 'warning' : 'info';
+		return $counts['warning'] > 0 ? 'warning' : 'info';
 	}
 
 	/**
@@ -1700,6 +1753,21 @@ class Post_Views_Counter_Settings_Status {
 	}
 
 	/**
+	 * A row that leads to the setup card. It is not a check, so it has no
+	 * severity label.
+	 *
+	 * @return string
+	 */
+	private function get_setup_link_html() {
+		$html = '<table class="form-table pvc-status-checks pvc-status-setup" role="presentation"><tbody><tr><th scope="row"></th><td>';
+		$html .= '<p class="pvc-status-check-title">' . esc_html__( 'The setup card is hidden.', 'post-views-counter' ) . '</p>';
+		$html .= '<p class="description">' . esc_html__( 'It sums up what is counted, which visitors are counted, recent activity and where the counts appear.', 'post-views-counter' ) . '</p>';
+		$html .= '<p class="pvc-status-check-action"><a href="' . esc_url( $this->pvc->onboarding->get_reopen_url() ) . '">' . esc_html__( 'Show the setup card', 'post-views-counter' ) . '</a></p>';
+
+		return $html . '</td></tr></tbody></table>';
+	}
+
+	/**
 	 * One check's row: its severity label, then the finding. Every value is
 	 * escaped as plain text.
 	 *
@@ -1709,7 +1777,7 @@ class Post_Views_Counter_Settings_Status {
 	private function get_check_html( $check ) {
 		$severity = $check['severity'];
 		$html = '<tr class="pvc-status-check pvc-status-check-' . esc_attr( str_replace( '_', '-', $severity ) ) . '" data-check="' . esc_attr( $check['id'] ) . '">';
-		$html .= '<th scope="row"><span class="pvc-status-badge pvc-status-badge-' . esc_attr( str_replace( '_', '-', $severity ) ) . '">' . esc_html( $this->get_severity_label( $severity ) ) . '</span></th>';
+		$html .= '<th scope="row">' . $this->get_badge_html( $severity ) . '</th>';
 		$html .= '<td>';
 		$html .= '<p class="pvc-status-check-title">' . esc_html( $check['title'] ) . '</p>';
 
@@ -1757,10 +1825,20 @@ class Post_Views_Counter_Settings_Status {
 	 * @param string $day Day key.
 	 * @return string
 	 */
-	private function format_day( $day ) {
+	public function format_day( $day ) {
 		$date = DateTimeImmutable::createFromFormat( '!Ymd', $day, new DateTimeZone( 'UTC' ) );
 
 		return $date === false ? $day : wp_date( get_option( 'date_format' ), $date->getTimestamp(), new DateTimeZone( 'UTC' ) );
+	}
+
+	/**
+	 * A severity's coloured label.
+	 *
+	 * @param string $severity Severity.
+	 * @return string
+	 */
+	public function get_badge_html( $severity ) {
+		return '<span class="pvc-status-badge pvc-status-badge-' . esc_attr( str_replace( '_', '-', $severity ) ) . '">' . esc_html( $this->get_severity_label( $severity ) ) . '</span>';
 	}
 
 	/**

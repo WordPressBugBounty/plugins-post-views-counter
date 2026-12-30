@@ -370,9 +370,8 @@ class Post_Views_Counter_Columns {
 	/**
 	 * Retire the cached lifetime Views total of one post after a manual write.
 	 *
-	 * pvc_get_post_views() and shared cache priming use the query's MD5 key, so
-	 * only the single-post total query needs to be rebuilt. The content condition
-	 * is included when the shared table has a content dimension.
+	 * Retire both single-post total query variants under each relevant namespace,
+	 * with and without the content condition used by dimension-aware tables.
 	 *
 	 * @param int $post_id Post ID.
 	 * @return void
@@ -382,8 +381,10 @@ class Post_Views_Counter_Columns {
 
 		$query = "SELECT SUM(count) AS views FROM " . $wpdb->prefix . "post_views WHERE id IN (%d) AND type = %d AND period = %s";
 
-		wp_cache_delete( md5( $wpdb->prepare( $query, (int) $post_id, 4, 'total' ) ), 'pvc-get_post_views' );
-		wp_cache_delete( md5( $wpdb->prepare( $query . ' AND content = %d', (int) $post_id, 4, 'total', 0 ) ), 'pvc-get_post_views' );
+		foreach ( Post_Views_Counter_Views_Cache::get_retirement_generations() as $generation ) {
+			wp_cache_delete( Post_Views_Counter_Views_Cache::get_key( $wpdb->prepare( $query, (int) $post_id, 4, 'total' ), $generation ), 'pvc-get_post_views' );
+			wp_cache_delete( Post_Views_Counter_Views_Cache::get_key( $wpdb->prepare( $query . ' AND content = %d', (int) $post_id, 4, 'total', 0 ), $generation ), 'pvc-get_post_views' );
+		}
 	}
 
 	/**

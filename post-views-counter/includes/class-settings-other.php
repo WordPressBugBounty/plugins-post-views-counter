@@ -41,6 +41,11 @@ class Post_Views_Counter_Settings_Other {
 				'title'    => __( 'Data Import', 'post-views-counter' ),
 				'callback' => [ $this, 'section_other_import' ]
 			],
+			'post_views_counter_other_usage' => [
+				'tab'      => 'other',
+				'title'    => __( 'Usage Data', 'post-views-counter' ),
+				'callback' => [ $this, 'section_other_usage' ]
+			],
 			'post_views_counter_other_management' => [
 				'tab'      => 'other',
 				'title'    => __( 'Data Removal', 'post-views-counter' ),
@@ -93,6 +98,16 @@ class Post_Views_Counter_Settings_Other {
 				'skip_saving'	=> true,
 				'callback'		=> [ $this, 'setting_import_actions' ]
 			],
+			'usage_tracking' => [
+				'tab'			=> 'other',
+				'title'			=> __( 'Anonymous Usage Data', 'post-views-counter' ),
+				'section'		=> 'post_views_counter_other_usage',
+				'type'			=> 'boolean',
+				'description'	=> __( 'Includes your configuration, site type (single site or multisite), installed plugins (active and inactive), approximate time since activation, content counts and total Views and Visits. Counting works either way.', 'post-views-counter' ),
+				'label'			=> __( 'Share anonymous usage data once a month.', 'post-views-counter' ),
+				// anyone who may save it can turn it off
+				'disabled'		=> empty( $this->pvc->options['other']['usage_tracking'] ) && ! Post_Views_Counter_Usage_Report::can_turn_on()
+			],
 			'delete_views' => [
 				'tab'			=> 'other',
 				'title'			=> __( 'Delete Views', 'post-views-counter' ),
@@ -126,11 +141,53 @@ class Post_Views_Counter_Settings_Other {
 	}
 
 	/**
+	 * Explain the requirements of unavailable built-in sources.
+	 *
+	 * @param string $slug Provider slug.
+	 * @return string Empty for sources using the generic message.
+	 */
+	private function import_unavailable_reason( $slug ) {
+		if ( $slug === 'wp_postviews' ) {
+			/* translators: %s: import source plugin name. */
+			return __( 'Activate %s to import its view counts.', 'post-views-counter' );
+		}
+
+		if ( $slug === 'statify' ) {
+			/* translators: %s: import source plugin name. */
+			return __( 'Importing from %s requires the plugin to be active and its database table to be available.', 'post-views-counter' );
+		}
+
+		if ( $slug === 'wp_stats_manager' && is_multisite() ) {
+			/* translators: %s: import source plugin name. */
+			return __( '%s imports are available only on single-site installations.', 'post-views-counter' );
+		}
+
+		if ( $slug === 'visitor_traffic' && is_multisite() ) {
+			global $wpdb;
+			$previous = $wpdb->suppress_errors( true );
+			$columns = $wpdb->get_col( 'SHOW COLUMNS FROM `ahc_hits`' );
+			$wpdb->suppress_errors( $previous );
+			if ( ! empty( $columns ) && ! in_array( 'site_id', $columns, true ) ) {
+				/* translators: %s: import source plugin name. */
+				return __( "%s's tables were created for a single site and cannot be imported on a multisite network.", 'post-views-counter' );
+			}
+		}
+
+		if ( in_array( $slug, [ 'page_views_count', 'koko_analytics', 'visitor_traffic', 'wp_stats_manager' ], true ) ) {
+			/* translators: %s: import source plugin name. */
+			return __( 'One or more database tables required to import from %s are missing or inaccessible.', 'post-views-counter' );
+		}
+
+		return '';
+	}
+
+	/**
 	 * Setting: import from.
 	 *
 	 * @return string
 	 */
 	public function setting_import_from() {
+		$this->pvc->import->steps()->expire();
 		// get all providers (not just available ones)
 		$all_providers = $this->pvc->import->get_all_providers();
 
@@ -139,7 +196,7 @@ class Post_Views_Counter_Settings_Other {
 
 		// if selected provider is not available, fallback to custom_meta_key
 		if ( isset( $all_providers[$selected_provider] ) ) {
-			$is_selected_available = is_callable( $all_providers[$selected_provider]['is_available'] ) && call_user_func( $all_providers[$selected_provider]['is_available'] );
+			$is_selected_available = isset( $all_providers[$selected_provider]['is_available'] ) && is_callable( $all_providers[$selected_provider]['is_available'] ) && call_user_func( $all_providers[$selected_provider]['is_available'] );
 			if ( ! $is_selected_available ) {
 				$selected_provider = 'custom_meta_key';
 			}
@@ -147,18 +204,30 @@ class Post_Views_Counter_Settings_Other {
 
 		$html = '<div class="pvc-import-provider-selection">';
 		$html .= '<div class="pvc-field-group pvc-radio-group">';
+		$unavailable = [];
 
 		foreach ( $all_providers as $slug => $provider ) {
-			$is_available = is_callable( $provider['is_available'] ) && call_user_func( $provider['is_available'] );
+			$is_available = isset( $provider['is_available'] ) && is_callable( $provider['is_available'] ) && call_user_func( $provider['is_available'] );
+			$label = isset( $provider['label'] ) && is_string( $provider['label'] ) ? $provider['label'] : $slug;
 			$is_checked = ( $selected_provider === $slug );
-			$disabled_attr = ! $is_available ? ' disabled="disabled"' : '';
-			$disabled_class = ! $is_available ? ' class="pvc-disabled"' : '';
-			$tooltip = ! $is_available ? ' title="' . esc_attr( sprintf( __( '%s is not currently available. Please install and activate the required plugin.', 'post-views-counter' ), $provider['label'] ) ) . '"' : '';
+			$disabled_attr = '';
+			$label_attr = '';
+			if ( ! $is_available ) {
+				$reason = $this->import_unavailable_reason( $slug );
+				/* translators: %s: import source plugin name. */
+				$tooltip = sprintf( $reason ?: __( '%s is not currently available. Please install and activate the required plugin.', 'post-views-counter' ), $label );
+				$label_attr = ' class="pvc-disabled" title="' . esc_attr( $tooltip ) . '"';
+				$description_id = 'pvc-import-unavailable-' . $slug;
+				$disabled_attr = ' disabled="disabled" aria-describedby="' . esc_attr( $description_id ) . '"';
+				/* translators: %s: import source plugin name. */
+				$description = $reason ?: __( '%s is not available. Please install and activate the required plugin to use this import source.', 'post-views-counter' );
+				$unavailable[ $slug ] = '<p hidden id="' . esc_attr( $description_id ) . '" class="description pvc-provider-unavailable">' . sprintf( esc_html( $description ), '<strong>' . esc_html( $label ) . '</strong>' ) . '</p>';
+			}
 
 			$html .= '
-			<label' . $disabled_class . $tooltip . '>
+			<label' . $label_attr . '>
 				<input type="radio" id="pvc-other-import-from-' . esc_attr( $slug ) . '" name="pvc_import_provider" value="' . esc_attr( $slug ) . '" ' . checked( $is_checked, true, false ) . $disabled_attr . ' />
-				' . esc_html( $provider['label'] ) . '
+				' . esc_html( $label ) . '
 			</label>';
 		}
 
@@ -168,14 +237,9 @@ class Post_Views_Counter_Settings_Other {
 		$html .= '</div><div class="pvc-import-provider-fields">';
 
 		foreach ( $all_providers as $slug => $provider ) {
-			$is_available = is_callable( $provider['is_available'] ) && call_user_func( $provider['is_available'] );
-			$is_active = ( $selected_provider === $slug );
-			$provider_html = '';
-
-			if ( $is_available && is_callable( $provider['render'] ) ) {
+			$provider_html = $unavailable[ $slug ] ?? '';
+			if ( ! isset( $unavailable[ $slug ] ) && isset( $provider['render'] ) && is_callable( $provider['render'] ) ) {
 				$provider_html = call_user_func( $provider['render'] );
-			} elseif ( ! $is_available ) {
-				$provider_html = '<p class="description pvc-provider-unavailable">' . sprintf( __( '%s is not available. Please install and activate the required plugin to use this import source.', 'post-views-counter' ), '<strong>' . esc_html( $provider['label'] ) . '</strong>' ) . '</p>';
 			}
 
 			$logic = [ [ 'field' => 'pvc-other-import-from', 'operator' => 'is', 'value' => $slug, 'container' => 'self' ] ];
@@ -259,8 +323,10 @@ class Post_Views_Counter_Settings_Other {
 	 * @return string
 	 */
 	public function setting_import_actions() {
-		$html = '<input type="submit" class="button outline" name="post_views_counter_analyse_views" value="' . esc_attr__( 'Analyse Views', 'post-views-counter' ) . '" />
-		<input type="submit" class="button outline" name="post_views_counter_import_views" value="' . esc_attr__( 'Import Views', 'post-views-counter' ) . '" />';
+		$html = '<div class="pvc-field-group pvc-buttons-group pvc-import-actions">
+			<input type="submit" class="button outline" name="post_views_counter_analyse_views" value="' . esc_attr__( 'Analyse Views', 'post-views-counter' ) . '" />
+			<input type="submit" class="button outline" name="post_views_counter_import_views" value="' . esc_attr__( 'Import Views', 'post-views-counter' ) . '" />
+		</div>';
 
 		return $html;
 	}
@@ -463,6 +529,15 @@ class Post_Views_Counter_Settings_Other {
 	 */
 	public function section_other_import() {
 		echo '<p class="description">' . esc_html__( 'Import view counts when migrating from custom meta key or other analytics plugins.', 'post-views-counter' ) . '</p>';
+	}
+
+	/**
+	 * Section description: other - usage data.
+	 *
+	 * @return void
+	 */
+	public function section_other_usage() {
+		echo '<p class="description">' . esc_html__( 'Help us test common setups by sharing how this site uses the plugin.', 'post-views-counter' ) . '</p>';
 	}
 
 	/**

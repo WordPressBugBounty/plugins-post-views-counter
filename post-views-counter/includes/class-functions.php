@@ -18,6 +18,30 @@ class Post_Views_Counter_Functions {
 	public function __construct() {}
 
 	/**
+	 * A titled card, for the settings sidebar, above the settings and on the
+	 * WordPress Dashboard. Its style is in admin-panels.scss.
+	 *
+	 * @param array $args {
+	 *     @type string $id Class of the card, and the base of its title's ID.
+	 *     @type string $title Title.
+	 *     @type string $badge Short label after the title.
+	 *     @type string $action Escaped HTML opposite the title.
+	 *     @type string $body Escaped HTML.
+	 *     @type string $attributes Escaped attributes.
+	 * }
+	 * @return string
+	 */
+	public function get_panel_html( $args ) {
+		$args = array_merge( [ 'badge' => '', 'action' => '', 'attributes' => '' ], $args );
+		$id = esc_attr( $args['id'] );
+
+		return '<section class="pvc-panel ' . $id . '" aria-labelledby="' . $id . '-title"' . ( $args['attributes'] !== '' ? ' ' . $args['attributes'] : '' ) . '>
+			<div class="pvc-panel-header"><h2 id="' . $id . '-title">' . esc_html( $args['title'] ) . ( $args['badge'] !== '' ? ' <span class="pvc-panel-badge">' . esc_html( $args['badge'] ) . '</span>' : '' ) . '</h2>' . $args['action'] . '</div>
+			' . $args['body'] . '
+		</section>';
+	}
+
+	/**
 	 * Get post types available for counting.
 	 *
 	 * @return array

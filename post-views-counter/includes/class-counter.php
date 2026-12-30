@@ -452,21 +452,54 @@ class Post_Views_Counter_Counter {
 		if ( $pvc->options['general']['counter_mode'] !== 'php' )
 			return;
 
-		// get countable post types
-		$post_types = $pvc->options['general']['post_types_count'];
+		// the queried post, never the global post another loop may have moved
+		$post_id = $this->get_countable_queried_post_id( $pvc->options['general']['post_types_count'] );
 
-		// whether to count this post type
-		if ( empty( $post_types ) || ! is_singular( $post_types ) )
+		// not an eligible singular post; check_post( 0 ) would fall back to the global post
+		if ( $post_id === 0 )
 			return;
-
-		// get current post id
-		$post_id = (int) get_the_ID();
 
 		// allow to run check post?
 		if ( ! (bool) apply_filters( 'pvc_run_check_post', true, $post_id ) )
 			return;
 
 		$this->check_post( $post_id );
+	}
+
+	/**
+	 * Get the queried singular post that automatic counting may credit.
+	 *
+	 * Automatic counting (the PHP entry and the frontend script arguments)
+	 * credits the post the main query resolved, never the mutable global
+	 * post, which a template loop or an earlier callback may have moved.
+	 * Only the tracked-type and singular checks apply; no publication
+	 * status or visibility rule is added here.
+	 *
+	 * @internal Shared by check_post_php() and Post_Views_Counter_Frontend::wp_enqueue_scripts(); not a public API.
+	 *
+	 * @param array $post_types Tracked post types.
+	 *
+	 * @return int Queried post ID, or 0 when the request is not an eligible singular post.
+	 */
+	public function get_countable_queried_post_id( $post_types ) {
+		$post_types = (array) $post_types;
+
+		// a singular request; the tracked type is checked on the validated object below,
+		// since is_singular( $post_types ) reads post_type before any WP_Post check
+		if ( empty( $post_types ) || ! is_singular() )
+			return 0;
+
+		$object = get_queried_object();
+
+		if ( ! ( $object instanceof WP_Post ) )
+			return 0;
+
+		$post_id = (int) $object->ID;
+
+		if ( $post_id <= 0 || $post_id !== (int) get_queried_object_id() || ! in_array( $object->post_type, $post_types, true ) )
+			return 0;
+
+		return $post_id;
 	}
 
 	/**
@@ -557,15 +590,15 @@ class Post_Views_Counter_Counter {
 		$pvc = Post_Views_Counter();
 
 		// get post id (already sanitized)
-		$post_id = $request->get_param( 'id' );
+		$post_id = (int) $request->get_param( 'id' );
 
 		// do we use REST API as counter?
 		if ( $pvc->options['general']['counter_mode'] !== 'rest_api' )
 			return new WP_Error( 'pvc_rest_api_disabled', __( 'REST API method is disabled.', 'post-views-counter' ), [ 'status' => 404 ] );
 
 //TODO get current user id in direct api endpoint calls
-		// check if post exists
-		$post = get_post( $post_id );
+		// check if post exists; get_post( 0 ) would return the global post
+		$post = $post_id > 0 ? get_post( $post_id ) : null;
 
 		if ( ! $post )
 			return new WP_Error( 'pvc_post_invalid_id', __( 'Invalid post ID.', 'post-views-counter' ), [ 'status' => 404 ] );
@@ -3621,7 +3654,7 @@ class Post_Views_Counter_Counter {
 			$where[] = 'content = 0';
 
 		$sql = $wpdb->prepare( 'SELECT id, SUM(count) AS views FROM `' . $wpdb->prefix . 'post_views` WHERE ' . implode( ' AND ', $where ) . ' GROUP BY id', $params );
-		$cache_key = md5( $sql );
+		$cache_key = Post_Views_Counter_Views_Cache::get_key( $sql );
 		$rows = wp_cache_get( $cache_key, 'pvc-get_post_views' );
 
 		if ( $rows === false ) {

@@ -355,6 +355,15 @@ class Post_Views_Counter_Settings_API {
 		// Render Settings API feedback for both top-level and Settings-submenu pages.
 		settings_errors();
 
+		/**
+		 * Fires above the settings, outside their form.
+		 *
+		 * @since 1.9.0
+		 *
+		 * @param string $tab_key Current tab.
+		 */
+		do_action( $this->prefix . '_settings_panels', $tab_key );
+
 		// get settings page classes
 		$settings_class = apply_filters( $this->prefix . '_settings_page_class', [ $this->slug . '-settings', $tab_key . '-settings', $this->prefix . '-settings' ] );
 
